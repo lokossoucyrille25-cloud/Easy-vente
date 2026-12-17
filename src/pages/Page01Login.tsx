@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
+import { isSupabaseConfigured, formatSupabaseAuthError } from '../lib/supabase'
 import { 
   LogIn, 
   Mail, 
@@ -41,14 +42,19 @@ export const Page01Login: React.FC<Page01LoginProps> = ({ onNavigate, initialTab
     }
 
     setLoading(true)
-    const { error } = await signIn(email.trim(), password, {
-      role: roleTab,
-      shopName: roleTab === 'seller' ? shopName.trim() : undefined,
-    })
-    setLoading(false)
+    try {
+      const { error } = await signIn(email.trim(), password, {
+        role: roleTab,
+        shopName: roleTab === 'seller' ? shopName.trim() : undefined,
+      })
 
-    if (error) {
-      setErrorMsg(error.message || 'Identifiants incorrects ou problème de connexion.')
+      if (error) {
+        setErrorMsg(error.message || 'Identifiants incorrects ou problème de connexion.')
+      }
+    } catch (err: unknown) {
+      setErrorMsg(formatSupabaseAuthError(err).message)
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -126,6 +132,13 @@ export const Page01Login: React.FC<Page01LoginProps> = ({ onNavigate, initialTab
               : 'Accédez à la gestion intégrale de vos boutiques, stocks et bénéfices.'}
           </p>
         </div>
+
+        {!isSupabaseConfigured && (
+          <div className="flex items-start gap-2.5 p-3.5 mb-4 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 rounded-xl">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{formatSupabaseAuthError(null).message}</span>
+          </div>
+        )}
 
         {errorMsg && (
           <div className="flex items-start gap-2.5 p-3.5 mb-4 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-xl">

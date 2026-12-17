@@ -32,14 +32,50 @@ export const Page18Reports: React.FC<Page18ReportsProps> = ({ onNavigate }) => {
 
   const loadFinancialReports = useCallback(async () => {
     if (!shop?.id) return
+    setLoading(true)
 
     try {
-      // 1. Valeur totale du stock actuel (current_stock * purchase_price)
-      const { data: productsData } = await supabase
+      const firstDayOfMonth = new Date()
+      firstDayOfMonth.setDate(1)
+      firstDayOfMonth.setHours(0, 0, 0, 0)
+      const periodIso = firstDayOfMonth.toISOString()
+
+      // 1. Valeur du stock
+      const productsPromise = supabase
         .from('products')
         .select('current_stock, purchase_price')
         .eq('shop_id', shop.id)
         .eq('is_archived', false)
+
+      // 2. Chiffre d'affaires & ventes complétées
+      let salesQuery = supabase
+        .from('sales')
+        .select('id, total')
+        .eq('shop_id', shop.id)
+        .eq('status', 'completed')
+
+      // 3. Lignes vendues filtrées via jointure interne sur sales (évite un gros .in() et s'exécute en parallèle)
+      let itemsQuery = supabase
+        .from('sale_items')
+        .select(`
+          quantity, unit_price, purchase_price, total_price,
+          product:products (name),
+          sale:sales!inner (shop_id, status, sale_date)
+        `)
+        .eq('shop_id', shop.id)
+        .eq('sale.shop_id', shop.id)
+        .eq('sale.status', 'completed')
+
+      if (period === 'month') {
+        salesQuery = salesQuery.gte('sale_date', periodIso)
+        itemsQuery = itemsQuery.gte('sale.sale_date', periodIso)
+      }
+
+      const [{ data: productsData }, { data: salesData }, { data: itemsData }] = await Promise.all([
+        productsPromise,
+        salesQuery,
+        itemsQuery,
+      ])
 
       if (productsData) {
         const stockVal = productsData.reduce(
@@ -49,70 +85,40 @@ export const Page18Reports: React.FC<Page18ReportsProps> = ({ onNavigate }) => {
         setTotalStockValue(stockVal)
       }
 
-      // 2. Chiffre d'affaires & Ventes
-      let salesQuery = supabase
-        .from('sales')
-        .select('id, total, status, sale_date')
-        .eq('shop_id', shop.id)
-        .eq('status', 'completed')
-
-      if (period === 'month') {
-        const firstDayOfMonth = new Date()
-        firstDayOfMonth.setDate(1)
-        firstDayOfMonth.setHours(0, 0, 0, 0)
-        salesQuery = salesQuery.gte('sale_date', firstDayOfMonth.toISOString())
-      }
-
-      const { data: salesData } = await salesQuery
-
       if (salesData) {
         const rev = salesData.reduce((sum, s) => sum + Number(s.total || 0), 0)
         setTotalRevenue(rev)
+      }
 
-        // 3. Calcul de la marge / bénéfice et top articles via sale_items
-        const saleIds = salesData.map((s) => s.id)
-        if (saleIds.length > 0) {
-          const { data: itemsData } = await supabase
-            .from('sale_items')
-            .select(`
-              quantity, unit_price, purchase_price, total_price,
-              product:products (name)
-            `)
-            .in('sale_id', saleIds)
+      if (itemsData && itemsData.length > 0) {
+        let profitSum = 0
+        const productAgg: Record<string, { name: string; qty: number; rev: number }> = {}
 
-          if (itemsData) {
-            // Bénéfice = (unit_price - purchase_price) * quantity
-            let profitSum = 0
-            const productAgg: Record<string, { name: string; qty: number; rev: number }> = {}
+        itemsData.forEach((item: any) => {
+          const qty = Number(item.quantity)
+          const sellP = Number(item.unit_price)
+          const costP = Number(item.purchase_price)
+          profitSum += (sellP - costP) * qty
 
-            itemsData.forEach((item: any) => {
-              const qty = Number(item.quantity)
-              const sellP = Number(item.unit_price)
-              const costP = Number(item.purchase_price)
-              profitSum += (sellP - costP) * qty
-
-              const pName = item.product?.name || 'Produit'
-              if (!productAgg[pName]) {
-                productAgg[pName] = { name: pName, qty: 0, rev: 0 }
-              }
-              productAgg[pName].qty += qty
-              productAgg[pName].rev += Number(item.total_price)
-            })
-
-            setTotalProfit(profitSum)
-
-            // Top 5 produits les plus vendus
-            const sorted = Object.values(productAgg)
-              .sort((a, b) => b.qty - a.qty)
-              .slice(0, 5)
-              .map((p) => ({ name: p.name, totalQty: p.qty, totalRevenue: p.rev }))
-
-            setTopProducts(sorted)
+          const pName = item.product?.name || 'Produit'
+          if (!productAgg[pName]) {
+            productAgg[pName] = { name: pName, qty: 0, rev: 0 }
           }
-        } else {
-          setTotalProfit(0)
-          setTopProducts([])
-        }
+          productAgg[pName].qty += qty
+          productAgg[pName].rev += Number(item.total_price)
+        })
+
+        setTotalProfit(profitSum)
+
+        const sorted = Object.values(productAgg)
+          .sort((a, b) => b.qty - a.qty)
+          .slice(0, 5)
+          .map((p) => ({ name: p.name, totalQty: p.qty, totalRevenue: p.rev }))
+
+        setTopProducts(sorted)
+      } else {
+        setTotalProfit(0)
+        setTopProducts([])
       }
     } catch (err) {
       console.error('Erreur chargement rapports:', err)

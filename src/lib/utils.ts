@@ -8,14 +8,29 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+const currencyFormatter = new Intl.NumberFormat('fr-FR', {
+  maximumFractionDigits: 0,
+})
+
+const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+})
+
+const dateTimeFormatter = new Intl.DateTimeFormat('fr-FR', {
+  day: '2-digit',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
 /**
  * Formate un montant en Franc CFA (XOF) par défaut ou selon la devise passée en paramètre.
  * Exemple: 12500 -> "12 500 F CFA"
  */
 export function formatCurrency(amount: number, currency: string = 'XOF'): string {
-  const formatted = new Intl.NumberFormat('fr-FR', {
-    maximumFractionDigits: 0,
-  }).format(amount)
+  const formatted = currencyFormatter.format(amount)
 
   if (currency === 'XOF' || currency === 'FCFA') {
     return `${formatted} F CFA`
@@ -29,11 +44,7 @@ export function formatCurrency(amount: number, currency: string = 'XOF'): string
  */
 export function formatDate(dateString: string | Date): string {
   const date = typeof dateString === 'string' ? new Date(dateString) : dateString
-  return new Intl.DateTimeFormat('fr-FR', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(date)
+  return dateFormatter.format(date)
 }
 
 /**
@@ -41,10 +52,5 @@ export function formatDate(dateString: string | Date): string {
  */
 export function formatDateTime(dateString: string | Date): string {
   const date = typeof dateString === 'string' ? new Date(dateString) : dateString
-  return new Intl.DateTimeFormat('fr-FR', {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date)
+  return dateTimeFormatter.format(date)
 }

@@ -32,23 +32,21 @@ export const Page08ProductsList: React.FC<Page08ProductsListProps> = ({ onNaviga
     if (!targetShopId) return
 
     try {
-      // 1. Produits
-      const { data: prodData } = await supabase
-        .from('products')
-        .select('*')
-        .eq('shop_id', targetShopId)
-        .eq('is_archived', false)
-        .order('name')
+      const [{ data: prodData }, { data: catData }] = await Promise.all([
+        supabase
+          .from('products')
+          .select('id, shop_id, category_id, name, purchase_price, selling_price, current_stock, alert_threshold, barcode, is_archived')
+          .eq('shop_id', targetShopId)
+          .eq('is_archived', false)
+          .order('name'),
+        supabase
+          .from('categories')
+          .select('id, shop_id, name')
+          .eq('shop_id', targetShopId)
+          .order('name'),
+      ])
 
       if (prodData) setProducts(prodData as Product[])
-
-      // 2. Catégories
-      const { data: catData } = await supabase
-        .from('categories')
-        .select('*')
-        .eq('shop_id', targetShopId)
-        .order('name')
-
       if (catData) setCategories(catData as Category[])
     } catch (err) {
       console.error('Erreur chargement catalogue produits:', err)

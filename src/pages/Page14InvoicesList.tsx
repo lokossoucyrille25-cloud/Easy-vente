@@ -20,6 +20,7 @@ export const Page14InvoicesList: React.FC<Page14InvoicesListProps> = ({ onNaviga
   const [invoices, setInvoices] = useState<InvoiceWithSale[]>([])
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
+  const [limit, setLimit] = useState(100)
 
   const loadInvoices = useCallback(async () => {
     if (!shop?.id) return
@@ -28,7 +29,7 @@ export const Page14InvoicesList: React.FC<Page14InvoicesListProps> = ({ onNaviga
       const { data, error } = await supabase
         .from('invoices')
         .select(`
-          *,
+          id, shop_id, sale_id, invoice_number, invoice_date, status, created_at,
           sale:sales (
             id, total, status, sale_date,
             customer:customers (id, name)
@@ -36,6 +37,7 @@ export const Page14InvoicesList: React.FC<Page14InvoicesListProps> = ({ onNaviga
         `)
         .eq('shop_id', shop.id)
         .order('created_at', { ascending: false })
+        .limit(limit)
 
       if (!error && data) {
         setInvoices(data as unknown as InvoiceWithSale[])
@@ -45,7 +47,7 @@ export const Page14InvoicesList: React.FC<Page14InvoicesListProps> = ({ onNaviga
     } finally {
       setLoading(false)
     }
-  }, [shop?.id])
+  }, [shop?.id, limit])
 
   useEffect(() => {
     loadInvoices()
@@ -142,6 +144,16 @@ export const Page14InvoicesList: React.FC<Page14InvoicesListProps> = ({ onNaviga
               </div>
             </div>
           ))}
+
+          {invoices.length >= limit && (
+            <button
+              type="button"
+              onClick={() => setLimit((prev) => prev + 100)}
+              className="w-full py-2.5 px-4 text-xs font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl hover:border-emerald-500/50 transition cursor-pointer"
+            >
+              Afficher plus de factures
+            </button>
+          )}
         </div>
       )}
     </div>

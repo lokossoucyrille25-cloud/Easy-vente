@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
-import { supabase } from '../lib/supabase'
+import { supabase, isSupabaseConfigured, formatSupabaseAuthError } from '../lib/supabase'
 import type { Profile, Shop } from '../types/database'
 
 interface SignInOptions {
@@ -29,14 +29,23 @@ const normalizeString = (str: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
 
+function unwrapSingle<T>(value: T | T[] | null | undefined): T | null {
+  if (Array.isArray(value)) return value[0] ?? null
+  return value ?? null
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [shop, setShop] = useState<Shop | null>(null)
   const [loading, setLoading] = useState(true)
+  const loadedUserIdRef = useRef<string | null>(null)
+  const inFlightLoadRef = useRef<{ userId: string; promise: Promise<void> } | null>(null)
 
-  const loadUserData = async (currentUser: User | null) => {
+  const loadUserData = async (currentUser: User | null, options?: { force?: boolean }) => {
     if (!currentUser) {
+      loadedUserIdRef.current = null
+      inFlightLoadRef.current = null
       setUser(null)
       setProfile(null)
       setShop(null)
@@ -46,154 +55,208 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setUser(currentUser)
 
-    try {
-      // 1. Récupérer le profil existant
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', currentUser.id)
-        .maybeSingle()
+    const force = options?.force ?? false
+    if (!force && loadedUserIdRef.current === currentUser.id) {
+      setLoading(false)
+      return
+    }
 
-      if (profileError && profileError.code !== 'PGRST116') {
-        console.error('Erreur chargement profil:', profileError)
-      }
+    if (!force && inFlightLoadRef.current?.userId === currentUser.id) {
+      return inFlightLoadRef.current.promise
+    }
 
-      // Détecter si les métadonnées auth indiquent un vendeur
-      const isSellerMeta =
-        currentUser.user_metadata?.role === 'seller' ||
-        (profileData && profileData.role === 'seller')
+    const loadPromise = (async () => {
+      try {
+        // 1. Récupérer le profil existant et sa boutique rattachée en une seule requête
+        const { data: profileData, error: profileError } = await supabase
+          .from('profiles')
+          .select('*, shop:shops(*)')
+          .eq('id', currentUser.id)
+          .maybeSingle()
 
-      const metaShopId = currentUser.user_metadata?.shop_id
-
-      if (profileData) {
-        // Si le profil était marqué owner par erreur alors que c'est un vendeur
-        let effectiveProfile = profileData as Profile
-        if (currentUser.user_metadata?.role === 'seller' && profileData.role === 'owner') {
-          console.warn('Correction du rôle vendeur pour le profil:', currentUser.id)
-          const targetShopId = metaShopId || profileData.shop_id
-          const { data: corrected } = await supabase
-            .from('profiles')
-            .update({ role: 'seller', shop_id: targetShopId })
-            .eq('id', currentUser.id)
-            .select()
-            .single()
-          if (corrected) {
-            effectiveProfile = corrected as Profile
-          }
+        if (profileError && profileError.code !== 'PGRST116') {
+          console.error('Erreur chargement profil:', profileError)
         }
 
-        setProfile(effectiveProfile)
+        // Détecter si les métadonnées auth indiquent un vendeur
+        const isSellerMeta =
+          currentUser.user_metadata?.role === 'seller' ||
+          (profileData && profileData.role === 'seller')
 
-        // 2. Récupérer la boutique rattachée
-        if (effectiveProfile.shop_id) {
-          const { data: shopData } = await supabase
-            .from('shops')
-            .select('*')
-            .eq('id', effectiveProfile.shop_id)
-            .maybeSingle()
+        const metaShopId = currentUser.user_metadata?.shop_id
 
-          if (shopData) {
-            setShop(shopData as Shop)
+        if (profileData) {
+          const rawWithShop = profileData as Profile & { shop?: Shop | Shop[] | null }
+          const joinedShop = unwrapSingle(rawWithShop.shop)
+          const { shop: _ignoredShop, ...baseProfile } = rawWithShop
+
+          // Si le profil était marqué owner par erreur alors que c'est un vendeur
+          let effectiveProfile: Profile = baseProfile
+          let needsShopRefetch = false
+          if (currentUser.user_metadata?.role === 'seller' && baseProfile.role === 'owner') {
+            console.warn('Correction du rôle vendeur pour le profil:', currentUser.id)
+            const targetShopId = metaShopId || baseProfile.shop_id
+            const { data: corrected } = await supabase
+              .from('profiles')
+              .update({ role: 'seller', shop_id: targetShopId })
+              .eq('id', currentUser.id)
+              .select()
+              .single()
+            if (corrected) {
+              effectiveProfile = corrected as Profile
+              needsShopRefetch = Boolean(targetShopId && targetShopId !== joinedShop?.id)
+            }
           }
-        }
-      } else {
-        // Aucun profil trouvé en base
-        if (isSellerMeta && metaShopId) {
-          // Rattachement du vendeur à la boutique de son propriétaire
-          const fullName =
-            (currentUser.user_metadata?.full_name as string) ||
-            currentUser.email?.split('@')[0] ||
-            'Vendeur'
 
-          const { data: newProfile } = await supabase
-            .from('profiles')
-            .upsert({
-              id: currentUser.id,
-              shop_id: metaShopId,
-              full_name: fullName,
-              role: 'seller',
-              is_active: true,
-            })
-            .select()
-            .single()
+          setProfile(effectiveProfile)
 
-          if (newProfile) {
-            setProfile(newProfile as Profile)
+          // 2. Utiliser la boutique déjà jointe ou la récupérer en secours si nécessaire
+          if (joinedShop && !needsShopRefetch) {
+            setShop(joinedShop)
+          } else if (effectiveProfile.shop_id) {
             const { data: shopData } = await supabase
               .from('shops')
               .select('*')
-              .eq('id', metaShopId)
+              .eq('id', effectiveProfile.shop_id)
               .maybeSingle()
-            if (shopData) setShop(shopData as Shop)
+
+            if (shopData) {
+              setShop(shopData as Shop)
+            }
           }
+          loadedUserIdRef.current = currentUser.id
         } else {
-          // Initialisation standard Propriétaire uniquement si ce n'est PAS un vendeur
-          let { data: existingShop } = await supabase
-            .from('shops')
-            .select('*')
-            .eq('owner_id', currentUser.id)
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle()
-
-          if (!existingShop) {
-            const shopName = (currentUser.user_metadata?.shop_name as string) || 'Ma Boutique'
-            const { data: createdShop } = await supabase
-              .from('shops')
-              .insert({
-                name: shopName,
-                owner_id: currentUser.id,
-                currency: 'XOF',
-              })
-              .select()
-              .single()
-            existingShop = createdShop
-          }
-
-          if (existingShop) {
-            setShop(existingShop as Shop)
+          // Aucun profil trouvé en base
+          if (isSellerMeta && metaShopId) {
+            // Rattachement du vendeur à la boutique de son propriétaire
             const fullName =
               (currentUser.user_metadata?.full_name as string) ||
               currentUser.email?.split('@')[0] ||
-              'Propriétaire'
+              'Vendeur'
 
-            const { data: newProfile } = await supabase
-              .from('profiles')
-              .upsert({
-                id: currentUser.id,
-                shop_id: existingShop.id,
-                full_name: fullName,
-                role: 'owner',
-                is_active: true,
-              })
-              .select()
-              .single()
+            const [{ data: newProfile }, { data: shopData }] = await Promise.all([
+              supabase
+                .from('profiles')
+                .upsert({
+                  id: currentUser.id,
+                  shop_id: metaShopId,
+                  full_name: fullName,
+                  role: 'seller',
+                  is_active: true,
+                })
+                .select()
+                .single(),
+              supabase
+                .from('shops')
+                .select('*')
+                .eq('id', metaShopId)
+                .maybeSingle(),
+            ])
 
             if (newProfile) {
               setProfile(newProfile as Profile)
+              loadedUserIdRef.current = currentUser.id
+            }
+            if (shopData) setShop(shopData as Shop)
+          } else {
+            // Initialisation standard Propriétaire uniquement si ce n'est PAS un vendeur
+            let { data: existingShop } = await supabase
+              .from('shops')
+              .select('*')
+              .eq('owner_id', currentUser.id)
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle()
+
+            if (!existingShop) {
+              const shopName = (currentUser.user_metadata?.shop_name as string) || 'Ma Boutique'
+              const { data: createdShop } = await supabase
+                .from('shops')
+                .insert({
+                  name: shopName,
+                  owner_id: currentUser.id,
+                  currency: 'XOF',
+                })
+                .select()
+                .single()
+              existingShop = createdShop
+            }
+
+            if (existingShop) {
+              setShop(existingShop as Shop)
+              const fullName =
+                (currentUser.user_metadata?.full_name as string) ||
+                currentUser.email?.split('@')[0] ||
+                'Propriétaire'
+
+              const { data: newProfile } = await supabase
+                .from('profiles')
+                .upsert({
+                  id: currentUser.id,
+                  shop_id: existingShop.id,
+                  full_name: fullName,
+                  role: 'owner',
+                  is_active: true,
+                })
+                .select()
+                .single()
+
+              if (newProfile) {
+                setProfile(newProfile as Profile)
+                loadedUserIdRef.current = currentUser.id
+              }
             }
           }
         }
+      } catch (err) {
+        console.error('Erreur globale auth context:', err)
+      } finally {
+        if (inFlightLoadRef.current?.userId === currentUser.id) {
+          inFlightLoadRef.current = null
+        }
+        setLoading(false)
       }
-    } catch (err) {
-      console.error('Erreur globale auth context:', err)
-    } finally {
-      setLoading(false)
-    }
+    })()
+
+    inFlightLoadRef.current = { userId: currentUser.id, promise: loadPromise }
+    return loadPromise
   }
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      loadUserData(session?.user ?? null)
-    })
+    if (!isSupabaseConfigured) {
+      setLoading(false)
+      return
+    }
+
+    let mounted = true
+
+    supabase.auth
+      .getSession()
+      .then(({ data: { session } }) => {
+        if (mounted) {
+          loadUserData(session?.user ?? null)
+        }
+      })
+      .catch((err) => {
+        console.error('Erreur récupération session:', err)
+        if (mounted) {
+          setLoading(false)
+        }
+      })
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return
+      if (event === 'TOKEN_REFRESHED' && session?.user && loadedUserIdRef.current === session.user.id) {
+        setUser(session.user)
+        return
+      }
       loadUserData(session?.user ?? null)
     })
 
     return () => {
+      mounted = false
       subscription.unsubscribe()
     }
   }, [])
@@ -203,14 +266,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     password: string,
     options?: SignInOptions
   ): Promise<{ error: Error | null }> => {
-    // 1. Authentification Supabase
-    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    })
+    if (!isSupabaseConfigured) {
+      return { error: formatSupabaseAuthError(null) }
+    }
 
-    if (authError) {
-      return { error: authError }
+    let authData: { user: User | null } = { user: null }
+    try {
+      // 1. Authentification Supabase
+      const { data, error: authError } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      })
+
+      if (authError) {
+        return { error: formatSupabaseAuthError(authError) }
+      }
+      authData = { user: data.user }
+    } catch (err: unknown) {
+      return { error: formatSupabaseAuthError(err) }
     }
 
     if (!authData.user) {
@@ -221,12 +294,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // 2. Contrôle de sécurité selon le rôle sélectionné
     try {
-      // Récupérer le profil et les données de la boutique
-      let { data: userProfile } = await supabase
+      // Récupérer le profil et le nom de la boutique en une seule requête
+      const { data: rawProfileWithShop } = await supabase
         .from('profiles')
-        .select('*')
+        .select('*, shop:shops(id, name)')
         .eq('id', currentUserId)
         .maybeSingle()
+
+      const joinedShopInfo = rawProfileWithShop
+        ? unwrapSingle((rawProfileWithShop as { shop?: { id: string; name: string } | { id: string; name: string }[] | null }).shop)
+        : null
+
+      let userProfile = rawProfileWithShop as (Profile & { shop?: unknown }) | null
 
       // Si le compte a été créé avec metadata role: 'seller'
       const isSellerMetadata = authData.user.user_metadata?.role === 'seller'
@@ -263,13 +342,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Si l'utilisateur a choisi l'onglet "Vendeur"
       if (options?.role === 'seller') {
         if (!options.shopName || !options.shopName.trim()) {
-          await supabase.auth.signOut()
+          await supabase.auth.signOut().catch(() => {})
           return { error: new Error('Veuillez renseigner le nom de la boutique du propriétaire.') }
         }
 
         // Vérifier que ce compte n'est pas un propriétaire
         if (userProfile?.role === 'owner') {
-          await supabase.auth.signOut()
+          await supabase.auth.signOut().catch(() => {})
           return {
             error: new Error(
               "Ce compte est un compte Propriétaire. Veuillez vous connecter via l'onglet « Propriétaire »."
@@ -279,7 +358,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         // Vérifier si le compte est actif
         if (userProfile && !userProfile.is_active) {
-          await supabase.auth.signOut()
+          await supabase.auth.signOut().catch(() => {})
           return {
             error: new Error('Ce compte vendeur a été suspendu par le propriétaire de la boutique.'),
           }
@@ -288,20 +367,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Vérifier la boutique rattachée
         const targetShopId = userProfile?.shop_id || metaShopId
         if (!targetShopId) {
-          await supabase.auth.signOut()
+          await supabase.auth.signOut().catch(() => {})
           return {
             error: new Error("Ce compte vendeur n'est rattaché à aucune boutique. Contactez votre propriétaire."),
           }
         }
 
-        const { data: shopData, error: shopErr } = await supabase
-          .from('shops')
-          .select('id, name')
-          .eq('id', targetShopId)
-          .maybeSingle()
+        let shopData: { id: string; name: string } | null =
+          joinedShopInfo && joinedShopInfo.id === targetShopId ? joinedShopInfo : null
 
-        if (shopErr || !shopData) {
-          await supabase.auth.signOut()
+        if (!shopData) {
+          const { data: fetchedShop, error: shopErr } = await supabase
+            .from('shops')
+            .select('id, name')
+            .eq('id', targetShopId)
+            .maybeSingle()
+
+          if (shopErr) {
+            await supabase.auth.signOut().catch(() => {})
+            return { error: formatSupabaseAuthError(shopErr) }
+          }
+          shopData = fetchedShop
+        }
+
+        if (!shopData) {
+          await supabase.auth.signOut().catch(() => {})
           return {
             error: new Error('La boutique rattachée est introuvable.'),
           }
@@ -312,7 +402,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const normalizedDb = normalizeString(shopData.name)
 
         if (normalizedEntered !== normalizedDb && !normalizedDb.includes(normalizedEntered)) {
-          await supabase.auth.signOut()
+          await supabase.auth.signOut().catch(() => {})
           return {
             error: new Error(
               `Le nom de la boutique ne correspond pas. Ce compte vendeur est rattaché à une autre boutique ou le nom est incorrect.`
@@ -324,7 +414,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Si l'utilisateur a choisi l'onglet "Propriétaire"
       if (options?.role === 'owner') {
         if (userProfile?.role === 'seller') {
-          await supabase.auth.signOut()
+          await supabase.auth.signOut().catch(() => {})
           return {
             error: new Error(
               "Ce compte est un compte Vendeur. Veuillez vous connecter via l'onglet « Vendeur » en renseignant le nom de la boutique."
@@ -332,8 +422,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Erreur vérification rôle et boutique:', err)
+      if (options?.role === 'seller') {
+        await supabase.auth.signOut().catch(() => {})
+        return { error: formatSupabaseAuthError(err) }
+      }
     }
 
     return { error: null }
@@ -346,27 +440,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     shopName: string,
     logoUrl?: string
   ) => {
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: fullName,
-          shop_name: shopName,
-          role: 'owner',
-          logo_url: logoUrl || null,
+    if (!isSupabaseConfigured) {
+      return { error: formatSupabaseAuthError(null) }
+    }
+
+    let signUpUser: User | null = null
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            full_name: fullName,
+            shop_name: shopName,
+            role: 'owner',
+            logo_url: logoUrl || null,
+          },
         },
-      },
-    })
+      })
 
-    if (error) return { error }
+      if (error) return { error: formatSupabaseAuthError(error) }
+      signUpUser = data.user
+    } catch (err: unknown) {
+      return { error: formatSupabaseAuthError(err) }
+    }
 
-    if (data.user) {
+    if (signUpUser) {
       try {
         const { data: userShop } = await supabase
           .from('shops')
           .select('id')
-          .eq('owner_id', data.user.id)
+          .eq('owner_id', signUpUser.id)
           .maybeSingle()
 
         if (userShop && logoUrl) {
@@ -379,7 +483,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             .from('shops')
             .insert({
               name: shopName,
-              owner_id: data.user.id,
+              owner_id: signUpUser.id,
               currency: 'XOF',
               logo_url: logoUrl || null,
             })
@@ -388,7 +492,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           if (!shopErr && newShop) {
             await supabase.from('profiles').upsert({
-              id: data.user.id,
+              id: signUpUser.id,
               shop_id: newShop.id,
               full_name: fullName,
               role: 'owner',
@@ -404,12 +508,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   const resetPassword = async (email: string) => {
-    const { error } = await supabase.auth.resetPasswordForEmail(email)
-    return { error }
+    if (!isSupabaseConfigured) {
+      return { error: formatSupabaseAuthError(null) }
+    }
+
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email)
+      return { error: error ? formatSupabaseAuthError(error) : null }
+    } catch (err: unknown) {
+      return { error: formatSupabaseAuthError(err) }
+    }
   }
 
   const signOut = async () => {
     await supabase.auth.signOut()
+    loadedUserIdRef.current = null
+    inFlightLoadRef.current = null
     setUser(null)
     setProfile(null)
     setShop(null)
@@ -419,7 +533,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const {
       data: { user: currentUser },
     } = await supabase.auth.getUser()
-    await loadUserData(currentUser)
+    await loadUserData(currentUser, { force: true })
   }
 
   return (

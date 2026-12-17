@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useMemo } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import { formatCurrency, formatDateTime } from '../lib/utils'
@@ -15,6 +15,7 @@ export const Page06SalesHistory: React.FC<Page06SalesHistoryProps> = ({ onNaviga
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'cancelled'>('all')
+  const [limit, setLimit] = useState(100)
 
   const loadSales = useCallback(async () => {
     if (!shop?.id) return
@@ -23,11 +24,12 @@ export const Page06SalesHistory: React.FC<Page06SalesHistoryProps> = ({ onNaviga
       let query = supabase
         .from('sales')
         .select(`
-          *,
+          id, shop_id, customer_id, sale_date, total, remaining_amount, payment_method, status, notes,
           customer:customers (id, name, phone)
         `)
         .eq('shop_id', shop.id)
         .order('sale_date', { ascending: false })
+        .limit(limit)
 
       if (statusFilter !== 'all') {
         query = query.eq('status', statusFilter)
@@ -43,20 +45,22 @@ export const Page06SalesHistory: React.FC<Page06SalesHistoryProps> = ({ onNaviga
     } finally {
       setLoading(false)
     }
-  }, [shop?.id, statusFilter])
+  }, [shop?.id, statusFilter, limit])
 
   useEffect(() => {
     loadSales()
   }, [loadSales])
 
   // Filtrage par nom client
-  const filteredSales = sales.filter((s) => {
-    if (!searchQuery.trim()) return true
+  const filteredSales = useMemo(() => {
+    if (!searchQuery.trim()) return sales
     const q = searchQuery.toLowerCase().trim()
-    const clientName = s.customer?.name?.toLowerCase() || ''
-    const notes = s.notes?.toLowerCase() || ''
-    return clientName.includes(q) || notes.includes(q)
-  })
+    return sales.filter((s) => {
+      const clientName = s.customer?.name?.toLowerCase() || ''
+      const notes = s.notes?.toLowerCase() || ''
+      return clientName.includes(q) || notes.includes(q)
+    })
+  }, [sales, searchQuery])
 
   return (
     <div className="space-y-4 pb-24 max-w-6xl mx-auto w-full">
@@ -178,6 +182,16 @@ export const Page06SalesHistory: React.FC<Page06SalesHistoryProps> = ({ onNaviga
               </div>
             </div>
           ))}
+
+          {sales.length >= limit && (
+            <button
+              type="button"
+              onClick={() => setLimit((prev) => prev + 100)}
+              className="w-full py-2.5 px-4 text-xs font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl hover:border-emerald-500/50 transition cursor-pointer"
+            >
+              Afficher plus de ventes
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
+import { formatSupabaseAuthError } from '../lib/supabase'
 import { Mail, ArrowLeft, AlertCircle, CheckCircle2 } from 'lucide-react'
 
 interface Page03ForgotPasswordProps {
@@ -24,15 +25,20 @@ export const Page03ForgotPassword: React.FC<Page03ForgotPasswordProps> = ({ onNa
     }
 
     setLoading(true)
-    const { error } = await resetPassword(email.trim())
-    setLoading(false)
+    try {
+      const { error } = await resetPassword(email.trim())
 
-    if (error) {
-      setErrorMsg(error.message || 'Impossible d’envoyer le lien de réinitialisation.')
-    } else {
-      setSuccessMsg(
-        'Un lien de réinitialisation vous a été envoyé par e-mail. Vérifiez votre boîte de réception.'
-      )
+      if (error) {
+        setErrorMsg(error.message || 'Impossible d’envoyer le lien de réinitialisation.')
+      } else {
+        setSuccessMsg(
+          'Un lien de réinitialisation vous a été envoyé par e-mail. Vérifiez votre boîte de réception.'
+        )
+      }
+    } catch (err: unknown) {
+      setErrorMsg(formatSupabaseAuthError(err).message)
+    } finally {
+      setLoading(false)
     }
   }
 

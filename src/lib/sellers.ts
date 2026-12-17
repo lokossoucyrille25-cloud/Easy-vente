@@ -1,8 +1,11 @@
 import { createClient } from '@supabase/supabase-js'
-import { supabase } from './supabase'
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
+import {
+  supabase,
+  supabaseUrl,
+  supabaseAnonKey,
+  isSupabaseConfigured,
+  formatSupabaseAuthError,
+} from './supabase'
 
 /**
  * Crée un compte vendeur sans déconnecter le propriétaire actuellement connecté.
@@ -19,6 +22,10 @@ export async function createSellerAccount({
   password: string
   shopId: string
 }): Promise<{ success: boolean; error?: string }> {
+  if (!isSupabaseConfigured) {
+    return { success: false, error: formatSupabaseAuthError(null).message }
+  }
+
   try {
     // 1. Client temporaire qui n'écrase pas la session de l'admin
     const tempClient = createClient(supabaseUrl, supabaseAnonKey, {
@@ -42,7 +49,7 @@ export async function createSellerAccount({
     })
 
     if (error) {
-      return { success: false, error: error.message }
+      return { success: false, error: formatSupabaseAuthError(error).message }
     }
 
     // 3. Si l'utilisateur est retourné, s'assurer que le profil est bien lié
@@ -59,8 +66,8 @@ export async function createSellerAccount({
     }
 
     return { success: true }
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Erreur création vendeur:', err)
-    return { success: false, error: err.message || 'Erreur inattendue' }
+    return { success: false, error: formatSupabaseAuthError(err).message }
   }
 }

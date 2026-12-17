@@ -47,13 +47,21 @@ export const Page13CustomerDetail: React.FC<Page13CustomerDetailProps> = ({ cust
     setLoading(true)
 
     try {
-      // 1. Client
-      const { data: custData, error: custErr } = await supabase
-        .from('customers')
-        .select('*')
-        .eq('id', customerId)
-        .eq('shop_id', shop.id)
-        .single()
+      const [{ data: custData, error: custErr }, { data: salesData }] = await Promise.all([
+        supabase
+          .from('customers')
+          .select('*')
+          .eq('id', customerId)
+          .eq('shop_id', shop.id)
+          .single(),
+        supabase
+          .from('sales')
+          .select('*')
+          .eq('customer_id', customerId)
+          .eq('shop_id', shop.id)
+          .order('sale_date', { ascending: false })
+          .limit(100),
+      ])
 
       if (custErr) throw custErr
 
@@ -64,14 +72,6 @@ export const Page13CustomerDetail: React.FC<Page13CustomerDetailProps> = ({ cust
         setAddress(custData.address || '')
         setNotes(custData.notes || '')
       }
-
-      // 2. Historique d'achats du client
-      const { data: salesData } = await supabase
-        .from('sales')
-        .select('*')
-        .eq('customer_id', customerId)
-        .eq('shop_id', shop.id)
-        .order('sale_date', { ascending: false })
 
       if (salesData) setCustomerSales(salesData as Sale[])
     } catch (err: any) {

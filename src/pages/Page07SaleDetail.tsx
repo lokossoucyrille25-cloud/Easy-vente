@@ -37,37 +37,33 @@ export const Page07SaleDetail: React.FC<Page07SaleDetailProps> = ({ saleId, onNa
     if (!saleId || !shop?.id) return
 
     try {
-      // 1. Vente + Client
-      const { data: saleData } = await supabase
-        .from('sales')
-        .select(`
-          *,
-          customer:customers (id, name, phone, address, total_debt)
-        `)
-        .eq('id', saleId)
-        .eq('shop_id', shop.id)
-        .single()
+      // Exécuter les 3 requêtes (vente, articles, facture) en parallèle
+      const [{ data: saleData }, { data: itemsData }, { data: invData }] = await Promise.all([
+        supabase
+          .from('sales')
+          .select(`
+            *,
+            customer:customers (id, name, phone, address, total_debt)
+          `)
+          .eq('id', saleId)
+          .eq('shop_id', shop.id)
+          .single(),
+        supabase
+          .from('sale_items')
+          .select(`
+            *,
+            product:products (id, name, current_stock)
+          `)
+          .eq('sale_id', saleId),
+        supabase
+          .from('invoices')
+          .select('*')
+          .eq('sale_id', saleId)
+          .single(),
+      ])
 
       if (saleData) setSale(saleData as unknown as Sale)
-
-      // 2. Lignes d'articles
-      const { data: itemsData } = await supabase
-        .from('sale_items')
-        .select(`
-          *,
-          product:products (id, name, current_stock)
-        `)
-        .eq('sale_id', saleId)
-
       if (itemsData) setItems(itemsData as unknown as SaleItem[])
-
-      // 3. Facture associée
-      const { data: invData } = await supabase
-        .from('invoices')
-        .select('*')
-        .eq('sale_id', saleId)
-        .single()
-
       if (invData) setInvoice(invData as Invoice)
     } catch (err) {
       console.error('Erreur chargement détail vente:', err)

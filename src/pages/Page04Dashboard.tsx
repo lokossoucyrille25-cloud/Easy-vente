@@ -29,18 +29,36 @@ export const Page04Dashboard: React.FC<Page04DashboardProps> = ({ onNavigate }) 
 
   const loadDashboardData = useCallback(async () => {
     if (!shop?.id) return
+    setLoading(true)
 
     try {
-      // 1. Ventes du jour (début de la journée locale à minuit)
+      // Début de la journée locale à minuit
       const today = new Date()
       today.setHours(0, 0, 0, 0)
 
-      const { data: salesData, error: salesError } = await supabase
-        .from('sales')
-        .select('total, status')
-        .eq('shop_id', shop.id)
-        .eq('status', 'completed')
-        .gte('sale_date', today.toISOString())
+      // Exécuter les 3 requêtes indépendantes en parallèle
+      const [
+        { data: salesData, error: salesError },
+        { data: productsData, error: productsError },
+        { data: customersData, error: customersError },
+      ] = await Promise.all([
+        supabase
+          .from('sales')
+          .select('total, status')
+          .eq('shop_id', shop.id)
+          .eq('status', 'completed')
+          .gte('sale_date', today.toISOString()),
+        supabase
+          .from('products')
+          .select('id, current_stock, alert_threshold')
+          .eq('shop_id', shop.id)
+          .eq('is_archived', false),
+        supabase
+          .from('customers')
+          .select('total_debt')
+          .eq('shop_id', shop.id)
+          .gt('total_debt', 0),
+      ])
 
       if (!salesError && salesData) {
         const total = salesData.reduce((sum, s) => sum + Number(s.total || 0), 0)
@@ -48,24 +66,10 @@ export const Page04Dashboard: React.FC<Page04DashboardProps> = ({ onNavigate }) 
         setTodaySalesCount(salesData.length)
       }
 
-      // 2. Alertes Stock Bas (current_stock <= alert_threshold et non archivé)
-      const { data: productsData, error: productsError } = await supabase
-        .from('products')
-        .select('id, current_stock, alert_threshold')
-        .eq('shop_id', shop.id)
-        .eq('is_archived', false)
-
       if (!productsError && productsData) {
         const low = productsData.filter((p) => p.current_stock <= p.alert_threshold)
         setLowStockCount(low.length)
       }
-
-      // 3. Dettes Clients
-      const { data: customersData, error: customersError } = await supabase
-        .from('customers')
-        .select('total_debt')
-        .eq('shop_id', shop.id)
-        .gt('total_debt', 0)
 
       if (!customersError && customersData) {
         const debtSum = customersData.reduce((sum, c) => sum + Number(c.total_debt || 0), 0)

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
+import { readAndCompressLogoFile } from '../lib/imageUtils'
 import { 
   ArrowLeft, 
   Save, 
@@ -48,29 +49,17 @@ export const Page16ShopSettings: React.FC<Page16ShopSettingsProps> = ({ onNaviga
     }
   }, [shop])
 
-  const handleLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
 
-    if (!file.type.startsWith('image/')) {
-      setErrorMsg('Veuillez sélectionner un fichier image valide (PNG, JPG, WebP, SVG).')
-      return
-    }
-
-    if (file.size > 2 * 1024 * 1024) {
-      setErrorMsg("L'image sélectionnée dépasse la taille maximale de 2 Mo.")
-      return
-    }
-
     setErrorMsg(null)
-    const reader = new FileReader()
-    reader.onload = () => {
-      setLogoUrl(reader.result as string)
+    try {
+      const compressedDataUrl = await readAndCompressLogoFile(file)
+      setLogoUrl(compressedDataUrl)
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors de la lecture du fichier image.')
     }
-    reader.onerror = () => {
-      setErrorMsg('Erreur lors de la lecture du fichier image.')
-    }
-    reader.readAsDataURL(file)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {

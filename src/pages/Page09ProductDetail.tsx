@@ -41,39 +41,48 @@ export const Page09ProductDetail: React.FC<Page09ProductDetailProps> = ({ produc
 
   useEffect(() => {
     if (!targetShopId) return
+    let active = true
 
-    // 1. Charger les catégories
-    supabase
-      .from('categories')
-      .select('*')
-      .eq('shop_id', targetShopId)
-      .order('name')
-      .then(({ data }) => {
-        if (data) setCategories(data as Category[])
-      })
-
-    // 2. Si édition, charger le produit
     if (productId) {
       setLoading(true)
-      supabase
-        .from('products')
-        .select('*')
-        .eq('id', productId)
-        .eq('shop_id', targetShopId)
-        .single()
-        .then(({ data, error }) => {
-          setLoading(false)
-          if (data && !error) {
-            setName(data.name)
-            setCategoryId(data.category_id || '')
-            setDescription(data.description || '')
-            setPurchasePrice(Number(data.purchase_price))
-            setSellingPrice(Number(data.selling_price))
-            setAlertThreshold(data.alert_threshold)
-            setBarcode(data.barcode || '')
-            setImageUrl(data.image_url || '')
-          }
-        })
+    }
+
+    const catPromise = supabase
+      .from('categories')
+      .select('id, shop_id, name')
+      .eq('shop_id', targetShopId)
+      .order('name')
+
+    const prodPromise = productId
+      ? supabase
+          .from('products')
+          .select('*')
+          .eq('id', productId)
+          .eq('shop_id', targetShopId)
+          .single()
+      : Promise.resolve({ data: null, error: null })
+
+    Promise.all([catPromise, prodPromise])
+      .then(([{ data: catData }, { data: prodData, error: prodErr }]) => {
+        if (!active) return
+        if (catData) setCategories(catData as Category[])
+        if (prodData && !prodErr) {
+          setName(prodData.name)
+          setCategoryId(prodData.category_id || '')
+          setDescription(prodData.description || '')
+          setPurchasePrice(Number(prodData.purchase_price))
+          setSellingPrice(Number(prodData.selling_price))
+          setAlertThreshold(prodData.alert_threshold)
+          setBarcode(prodData.barcode || '')
+          setImageUrl(prodData.image_url || '')
+        }
+      })
+      .finally(() => {
+        if (active && productId) setLoading(false)
+      })
+
+    return () => {
+      active = false
     }
   }, [productId, targetShopId])
 

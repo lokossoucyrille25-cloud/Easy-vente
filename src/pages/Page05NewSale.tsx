@@ -41,36 +41,51 @@ export const Page05NewSale: React.FC<Page05NewSaleProps> = ({ onNavigate }) => {
   const [paidAmount, setPaidAmount] = useState<number>(0)
   const [notes] = useState<string>('')
   const [step, setStep] = useState<'select_products' | 'checkout'>('select_products')
+  const [loadingData, setLoadingData] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  // Charger les vrais produits et clients de la boutique
+  // Charger les vrais produits et clients de la boutique en parallèle avec les colonnes utiles
   useEffect(() => {
     if (!shop?.id) return
+    let active = true
+    setLoadingData(true)
 
     const fetchData = async () => {
-      // 1. Produits actifs
-      const { data: prodData } = await supabase
-        .from('products')
-        .select('*')
-        .eq('shop_id', shop.id)
-        .eq('is_archived', false)
-        .order('name')
+      try {
+        const [{ data: prodData }, { data: custData }] = await Promise.all([
+          supabase
+            .from('products')
+            .select('id, shop_id, category_id, name, selling_price, current_stock, alert_threshold, barcode, is_archived')
+            .eq('shop_id', shop.id)
+            .eq('is_archived', false)
+            .order('name'),
+          supabase
+            .from('customers')
+            .select('id, shop_id, name, phone, total_debt')
+            .eq('shop_id', shop.id)
+            .order('name'),
+        ])
 
-      if (prodData) setProducts(prodData as Product[])
-
-      // 2. Clients
-      const { data: custData } = await supabase
-        .from('customers')
-        .select('*')
-        .eq('shop_id', shop.id)
-        .order('name')
-
-      if (custData) setCustomers(custData as Customer[])
+        if (!active) return
+        if (prodData) setProducts(prodData as Product[])
+        if (custData) setCustomers(custData as Customer[])
+      } catch (err) {
+        console.error('Erreur chargement caisse:', err)
+      } finally {
+        if (active) setLoadingData(false)
+      }
     }
 
     fetchData()
+    return () => {
+      active = false
+    }
   }, [shop?.id])
+
+  const cartByProductId = useMemo(() => {
+    return new Map(cart.map((item) => [item.product.id, item]))
+  }, [cart])
 
   // Filtrage des produits par nom ou code-barres
   const filteredProducts = useMemo(() => {
@@ -303,7 +318,11 @@ export const Page05NewSale: React.FC<Page05NewSaleProps> = ({ onNavigate }) => {
               Produits en rayon ({filteredProducts.length})
             </h2>
 
-            {filteredProducts.length === 0 ? (
+            {loadingData ? (
+              <div className="text-center py-12">
+                <span className="inline-block animate-spin rounded-full h-6 w-6 border-2 border-emerald-600 border-t-transparent" />
+              </div>
+            ) : filteredProducts.length === 0 ? (
               <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 text-center border border-slate-200/80 dark:border-slate-800">
                 <ShoppingBag className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
                 <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
@@ -327,7 +346,7 @@ export const Page05NewSale: React.FC<Page05NewSaleProps> = ({ onNavigate }) => {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {filteredProducts.map((product) => {
-                  const cartItem = cart.find((i) => i.product.id === product.id)
+                  const cartItem = cartByProductId.get(product.id)
                   const isOutOfStock = product.current_stock <= 0
 
                   return (

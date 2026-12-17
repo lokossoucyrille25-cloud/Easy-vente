@@ -1,5 +1,7 @@
 import React, { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
+import { formatSupabaseAuthError } from '../lib/supabase'
+import { readAndCompressLogoFile } from '../lib/imageUtils'
 import { Store, User, Mail, Lock, AlertCircle, ArrowLeft, CheckCircle2, Camera, X } from 'lucide-react'
 
 interface Page02RegisterProps {
@@ -18,22 +20,17 @@ export const Page02Register: React.FC<Page02RegisterProps> = ({ onNavigate }) =>
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
 
-    if (file.size > 2 * 1024 * 1024) {
-      setErrorMsg("L'image du logo ne doit pas dépasser 2 Mo.")
-      return
+    setErrorMsg(null)
+    try {
+      const compressedDataUrl = await readAndCompressLogoFile(file)
+      setLogoUrl(compressedDataUrl)
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Erreur lors de la lecture de l'image.")
     }
-
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setLogoUrl(reader.result)
-      }
-    }
-    reader.readAsDataURL(file)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -57,19 +54,24 @@ export const Page02Register: React.FC<Page02RegisterProps> = ({ onNavigate }) =>
     }
 
     setLoading(true)
-    const { error } = await signUp(
-      email.trim(),
-      password,
-      fullName.trim(),
-      shopName.trim(),
-      logoUrl || undefined
-    )
-    setLoading(false)
+    try {
+      const { error } = await signUp(
+        email.trim(),
+        password,
+        fullName.trim(),
+        shopName.trim(),
+        logoUrl || undefined
+      )
 
-    if (error) {
-      setErrorMsg(error.message || "Erreur lors de la création de l'espace boutique.")
-    } else {
-      setSuccessMsg("Votre compte et votre boutique ont été créés avec succès ! Si la confirmation par e-mail est activée, veuillez vérifier votre boîte de réception.")
+      if (error) {
+        setErrorMsg(error.message || "Erreur lors de la création de l'espace boutique.")
+      } else {
+        setSuccessMsg("Votre compte et votre boutique ont été créés avec succès ! Si la confirmation par e-mail est activée, veuillez vérifier votre boîte de réception.")
+      }
+    } catch (err: unknown) {
+      setErrorMsg(formatSupabaseAuthError(err).message)
+    } finally {
+      setLoading(false)
     }
   }
 

@@ -1,37 +1,53 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense, type ComponentType } from 'react'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { BottomNav } from './components/layout/BottomNav'
 import { Sidebar } from './components/layout/Sidebar'
 import { DesktopHeader } from './components/layout/DesktopHeader'
 import { syncPendingSales } from './lib/offlineSync'
 
-// Page d'accueil & Vitrine
-import { Page00Landing } from './pages/Page00Landing'
+function lazyNamed<T extends ComponentType<any>>(
+  loader: () => Promise<Record<string, unknown>>,
+  exportName: string
+) {
+  return lazy(async () => {
+    const mod = await loader()
+    return { default: mod[exportName] as T }
+  })
+}
 
-// Les 23 Pages d'Easy vente
-import { Page01Login } from './pages/Page01Login'
-import { Page02Register } from './pages/Page02Register'
-import { Page03ForgotPassword } from './pages/Page03ForgotPassword'
-import { Page04Dashboard } from './pages/Page04Dashboard'
-import { Page05NewSale } from './pages/Page05NewSale'
-import { Page06SalesHistory } from './pages/Page06SalesHistory'
-import { Page07SaleDetail } from './pages/Page07SaleDetail'
-import { Page08ProductsList } from './pages/Page08ProductsList'
-import { Page09ProductDetail } from './pages/Page09ProductDetail'
-import { Page10StockStatus } from './pages/Page10StockStatus'
-import { Page11StockEntry } from './pages/Page11StockEntry'
-import { Page12CustomersList } from './pages/Page12CustomersList'
-import { Page13CustomerDetail } from './pages/Page13CustomerDetail'
-import { Page14InvoicesList } from './pages/Page14InvoicesList'
-import { Page15InvoiceView } from './pages/Page15InvoiceView'
-import { Page16ShopSettings } from './pages/Page16ShopSettings'
-import { Page17SellersManagement } from './pages/Page17SellersManagement'
-import { Page18Reports } from './pages/Page18Reports'
-import { Page19Inventory } from './pages/Page19Inventory'
-import { Page20Categories } from './pages/Page20Categories'
-import { Page21AuditLogs } from './pages/Page21AuditLogs'
-import { Page22UserProfile } from './pages/Page22UserProfile'
-import { Page23OfflineSync } from './pages/Page23OfflineSync'
+// Page d'accueil & Vitrine (chargées à la demande pour alléger le bundle initial)
+const Page00Landing = lazyNamed(() => import('./pages/Page00Landing'), 'Page00Landing')
+
+// Les 23 Pages d'Easy vente (code-splitting par route)
+const Page01Login = lazyNamed(() => import('./pages/Page01Login'), 'Page01Login')
+const Page02Register = lazyNamed(() => import('./pages/Page02Register'), 'Page02Register')
+const Page03ForgotPassword = lazyNamed(() => import('./pages/Page03ForgotPassword'), 'Page03ForgotPassword')
+const Page04Dashboard = lazyNamed(() => import('./pages/Page04Dashboard'), 'Page04Dashboard')
+const Page05NewSale = lazyNamed(() => import('./pages/Page05NewSale'), 'Page05NewSale')
+const Page06SalesHistory = lazyNamed(() => import('./pages/Page06SalesHistory'), 'Page06SalesHistory')
+const Page07SaleDetail = lazyNamed(() => import('./pages/Page07SaleDetail'), 'Page07SaleDetail')
+const Page08ProductsList = lazyNamed(() => import('./pages/Page08ProductsList'), 'Page08ProductsList')
+const Page09ProductDetail = lazyNamed(() => import('./pages/Page09ProductDetail'), 'Page09ProductDetail')
+const Page10StockStatus = lazyNamed(() => import('./pages/Page10StockStatus'), 'Page10StockStatus')
+const Page11StockEntry = lazyNamed(() => import('./pages/Page11StockEntry'), 'Page11StockEntry')
+const Page12CustomersList = lazyNamed(() => import('./pages/Page12CustomersList'), 'Page12CustomersList')
+const Page13CustomerDetail = lazyNamed(() => import('./pages/Page13CustomerDetail'), 'Page13CustomerDetail')
+const Page14InvoicesList = lazyNamed(() => import('./pages/Page14InvoicesList'), 'Page14InvoicesList')
+const Page15InvoiceView = lazyNamed(() => import('./pages/Page15InvoiceView'), 'Page15InvoiceView')
+const Page16ShopSettings = lazyNamed(() => import('./pages/Page16ShopSettings'), 'Page16ShopSettings')
+const Page17SellersManagement = lazyNamed(() => import('./pages/Page17SellersManagement'), 'Page17SellersManagement')
+const Page18Reports = lazyNamed(() => import('./pages/Page18Reports'), 'Page18Reports')
+const Page19Inventory = lazyNamed(() => import('./pages/Page19Inventory'), 'Page19Inventory')
+const Page20Categories = lazyNamed(() => import('./pages/Page20Categories'), 'Page20Categories')
+const Page21AuditLogs = lazyNamed(() => import('./pages/Page21AuditLogs'), 'Page21AuditLogs')
+const Page22UserProfile = lazyNamed(() => import('./pages/Page22UserProfile'), 'Page22UserProfile')
+const Page23OfflineSync = lazyNamed(() => import('./pages/Page23OfflineSync'), 'Page23OfflineSync')
+
+const PageFallback = (
+  <div className="min-h-[50vh] flex items-center justify-center p-6">
+    <div className="w-8 h-8 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+  </div>
+)
 
 import { 
   Menu, 
@@ -131,21 +147,22 @@ function AppContent() {
 
   // Si non connecté : parcours d'accueil et d'authentification (Accueil vitrine, Connexion, Inscription)
   if (!user) {
-    if (currentPage === 'register') {
-      return <Page02Register onNavigate={navigate} />
-    }
-    if (currentPage === 'forgot-password') {
-      return <Page03ForgotPassword onNavigate={navigate} />
-    }
-    if (currentPage === 'login') {
-      return (
-        <Page01Login
-          onNavigate={navigate}
-          initialTab={(pageParams.defaultTab as 'seller' | 'owner') || 'seller'}
-        />
-      )
-    }
-    return <Page00Landing onNavigate={navigate} />
+    return (
+      <Suspense fallback={PageFallback}>
+        {currentPage === 'register' ? (
+          <Page02Register onNavigate={navigate} />
+        ) : currentPage === 'forgot-password' ? (
+          <Page03ForgotPassword onNavigate={navigate} />
+        ) : currentPage === 'login' ? (
+          <Page01Login
+            onNavigate={navigate}
+            initialTab={(pageParams.defaultTab as 'seller' | 'owner') || 'seller'}
+          />
+        ) : (
+          <Page00Landing onNavigate={navigate} />
+        )}
+      </Suspense>
+    )
   }
 
   return (
@@ -399,38 +416,40 @@ function AppContent() {
 
       {/* Contenu de la Page active (Responsive Web Desktop & Mobile) */}
       <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full">
-        {currentPage === 'dashboard' && <Page04Dashboard onNavigate={navigate} />}
-        {currentPage === 'new-sale' && <Page05NewSale onNavigate={navigate} />}
-        {currentPage === 'sales-history' && <Page06SalesHistory onNavigate={navigate} />}
-        {currentPage === 'sale-detail' && (
-          <Page07SaleDetail saleId={pageParams.saleId} onNavigate={navigate} />
-        )}
-        {currentPage === 'products-list' && <Page08ProductsList onNavigate={navigate} />}
-        {currentPage === 'product-detail' && (
-          <Page09ProductDetail productId={pageParams.productId} onNavigate={navigate} />
-        )}
-        {currentPage === 'stock-status' && <Page10StockStatus onNavigate={navigate} />}
-        {currentPage === 'stock-entry' && (
-          <Page11StockEntry productId={pageParams.productId} onNavigate={navigate} />
-        )}
-        {currentPage === 'customers-list' && <Page12CustomersList onNavigate={navigate} />}
-        {currentPage === 'customer-detail' && (
-          <Page13CustomerDetail customerId={pageParams.customerId} onNavigate={navigate} />
-        )}
-        {currentPage === 'invoices-list' && <Page14InvoicesList onNavigate={navigate} />}
-        {currentPage === 'invoice-view' && (
-          <Page15InvoiceView invoiceId={pageParams.invoiceId} onNavigate={navigate} />
-        )}
-        {currentPage === 'shop-settings' && <Page16ShopSettings onNavigate={navigate} />}
-        {currentPage === 'sellers-management' && (
-          <Page17SellersManagement onNavigate={navigate} />
-        )}
-        {currentPage === 'reports' && <Page18Reports onNavigate={navigate} />}
-        {currentPage === 'inventory' && <Page19Inventory onNavigate={navigate} />}
-        {currentPage === 'categories' && <Page20Categories onNavigate={navigate} />}
-        {currentPage === 'audit-logs' && <Page21AuditLogs onNavigate={navigate} />}
-        {currentPage === 'user-profile' && <Page22UserProfile onNavigate={navigate} />}
-        {currentPage === 'offline-sync' && <Page23OfflineSync onNavigate={navigate} />}
+        <Suspense fallback={PageFallback}>
+          {currentPage === 'dashboard' && <Page04Dashboard onNavigate={navigate} />}
+          {currentPage === 'new-sale' && <Page05NewSale onNavigate={navigate} />}
+          {currentPage === 'sales-history' && <Page06SalesHistory onNavigate={navigate} />}
+          {currentPage === 'sale-detail' && (
+            <Page07SaleDetail saleId={pageParams.saleId} onNavigate={navigate} />
+          )}
+          {currentPage === 'products-list' && <Page08ProductsList onNavigate={navigate} />}
+          {currentPage === 'product-detail' && (
+            <Page09ProductDetail productId={pageParams.productId} onNavigate={navigate} />
+          )}
+          {currentPage === 'stock-status' && <Page10StockStatus onNavigate={navigate} />}
+          {currentPage === 'stock-entry' && (
+            <Page11StockEntry productId={pageParams.productId} onNavigate={navigate} />
+          )}
+          {currentPage === 'customers-list' && <Page12CustomersList onNavigate={navigate} />}
+          {currentPage === 'customer-detail' && (
+            <Page13CustomerDetail customerId={pageParams.customerId} onNavigate={navigate} />
+          )}
+          {currentPage === 'invoices-list' && <Page14InvoicesList onNavigate={navigate} />}
+          {currentPage === 'invoice-view' && (
+            <Page15InvoiceView invoiceId={pageParams.invoiceId} onNavigate={navigate} />
+          )}
+          {currentPage === 'shop-settings' && <Page16ShopSettings onNavigate={navigate} />}
+          {currentPage === 'sellers-management' && (
+            <Page17SellersManagement onNavigate={navigate} />
+          )}
+          {currentPage === 'reports' && <Page18Reports onNavigate={navigate} />}
+          {currentPage === 'inventory' && <Page19Inventory onNavigate={navigate} />}
+          {currentPage === 'categories' && <Page20Categories onNavigate={navigate} />}
+          {currentPage === 'audit-logs' && <Page21AuditLogs onNavigate={navigate} />}
+          {currentPage === 'user-profile' && <Page22UserProfile onNavigate={navigate} />}
+          {currentPage === 'offline-sync' && <Page23OfflineSync onNavigate={navigate} />}
+        </Suspense>
       </main>
 
       {/* Bottom Bar de navigation au pouce (Visible sur mobile uniquement md:hidden) */}

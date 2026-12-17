@@ -3,8 +3,7 @@ import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import { formatCurrency, formatDateTime } from '../lib/utils'
 import type { Invoice, Sale, SaleItem } from '../types/database'
-import jsPDF from 'jspdf'
-import html2canvas from 'html2canvas'
+import type jsPDF from 'jspdf'
 import { 
   ArrowLeft, 
   Printer, 
@@ -46,27 +45,26 @@ export const Page15InvoiceView: React.FC<Page15InvoiceViewProps> = ({ invoiceId,
         if (!invData) return
         setInvoice(invData as Invoice)
 
-        // 2. Vente associée + Client
-        const { data: saleData } = await supabase
-          .from('sales')
-          .select(`
-            *,
-            customer:customers (id, name, phone, address)
-          `)
-          .eq('id', invData.sale_id)
-          .single()
+        // 2 & 3. Vente associée + Client et Articles vendus en parallèle
+        const [{ data: saleData }, { data: itemsData }] = await Promise.all([
+          supabase
+            .from('sales')
+            .select(`
+              *,
+              customer:customers (id, name, phone, address)
+            `)
+            .eq('id', invData.sale_id)
+            .single(),
+          supabase
+            .from('sale_items')
+            .select(`
+              *,
+              product:products (name)
+            `)
+            .eq('sale_id', invData.sale_id),
+        ])
 
         if (saleData) setSale(saleData as unknown as Sale)
-
-        // 3. Articles vendus
-        const { data: itemsData } = await supabase
-          .from('sale_items')
-          .select(`
-            *,
-            product:products (name)
-          `)
-          .eq('sale_id', invData.sale_id)
-
         if (itemsData) setItems(itemsData as unknown as SaleItem[])
       } catch (err) {
         console.error('Erreur chargement facture:', err)
@@ -99,6 +97,12 @@ export const Page15InvoiceView: React.FC<Page15InvoiceViewProps> = ({ invoiceId,
     const receiptElement = document.getElementById('invoice-receipt-card')
     if (!receiptElement) return null
 
+    // Chargement à la demande de jsPDF et html2canvas uniquement lors d'un export/partage PDF
+    const [{ default: JsPDF }, { default: html2canvas }] = await Promise.all([
+      import('jspdf'),
+      import('html2canvas'),
+    ])
+
     const canvas = await html2canvas(receiptElement, {
       scale: 2,
       useCORS: true,
@@ -107,7 +111,7 @@ export const Page15InvoiceView: React.FC<Page15InvoiceViewProps> = ({ invoiceId,
     })
 
     const imgData = canvas.toDataURL('image/png')
-    const pdf = new jsPDF({
+    const pdf = new JsPDF({
       orientation: 'portrait',
       unit: 'mm',
       format: 'a4',
